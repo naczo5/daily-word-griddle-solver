@@ -125,32 +125,63 @@ def _stitch_masks_line(masks: list[np.ndarray], target_height: int = 110, pad: i
     return canvas
 
 
-def _compute_bg_diff(arr: np.ndarray) -> np.ndarray:
-    """Compute per-pixel Euclidean color distance from margin-sampled row background."""
+def _estimate_bg_and_diff(arr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Fit a robust vertical linear background gradient (H, 3) and return (bg, color_diff)."""
     H, W, _ = arr.shape
     margin = max(6, int(W * 0.05))
-    edges = np.concatenate([arr[:, :margin, :], arr[:, W - margin:, :]], axis=1)
-    row_bg = np.median(edges, axis=1, keepdims=True)
-    return np.linalg.norm(arr - row_bg, axis=2)
+    left = arr[:, :margin, :]
+    right = arr[:, W - margin:, :]
+
+    ys, r_vals, g_vals, b_vals = [], [], [], []
+    for y in range(H):
+        l_std = float(left[y].std(axis=0).max())
+        r_std = float(right[y].std(axis=0).max())
+        if min(l_std, r_std) < 6.0:
+            side = left[y] if l_std <= r_std else right[y]
+            med = np.median(side, axis=0)
+            ys.append(y)
+            r_vals.append(med[0])
+            g_vals.append(med[1])
+            b_vals.append(med[2])
+
+    if len(ys) < 10:
+        edges = np.concatenate([left, right], axis=1)
+        row_bg = np.median(edges, axis=1)
+        return row_bg, np.linalg.norm(arr - row_bg[:, None, :], axis=2)
+
+    ys_arr = np.array(ys, dtype=np.float32)
+    all_y = np.arange(H, dtype=np.float32)
+    bg = np.zeros((H, 3), dtype=np.float32)
+    for ch_i, vals in enumerate((r_vals, g_vals, b_vals)):
+        v = np.array(vals, dtype=np.float32)
+        a, b = np.polyfit(ys_arr, v, 1)
+        resid = np.abs(v - (a * ys_arr + b))
+        keep = resid < max(6.0, float(np.median(resid)) * 3.0)
+        if keep.sum() >= 5:
+            a, b = np.polyfit(ys_arr[keep], v[keep], 1)
+        bg[:, ch_i] = a * all_y + b
+
+    return bg, np.linalg.norm(arr - bg[:, None, :], axis=2)
 
 
-def _detect_board_and_rack(arr: np.ndarray) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int] | None]:
-    """Locate board bbox (x0, y0, x1, y1) and rack strip bbox (x0, y0, x1, y1)."""
-    H, W, _ = arr.shape
-    diff = _compute_bg_diff(arr)
-    mask = diff > 12.0
+def _compute_bg_diff(arr: np.ndarray) -> np.ndarray:
+    """Compute per-pixel Euclidean color distance from the robustly fitted vertical bg gradient."""
+    _bg, diff = _estimate_bg_and_diff(arr)
+    return diff
 
+
+def _detect_board_with_mask(mask: np.ndarray, H: int, W: int) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int] | None] | None:
     row_frac = mask.mean(axis=1)
-    bands = _find_runs(row_frac > 0.08, min_len=max(16, int(H * 0.04)), merge_gap=max(6, int(H * 0.015)))
+    bands = _find_runs(row_frac > 0.10, min_len=max(16, int(H * 0.04)), merge_gap=max(6, int(H * 0.015)))
     if not bands:
-        raise ValueError("Could not locate any game board region in screenshot.")
+        return None
 
     by0, by1 = max(bands, key=lambda b: b[1] - b[0])
 
     col_frac = mask[by0:by1, :].mean(axis=0)
     col_runs = _find_runs(col_frac > 0.12, min_len=max(60, int(W * 0.12)), merge_gap=max(10, int(W * 0.02)))
     if not col_runs:
-        raise ValueError("Could not determine horizontal bounds of the game board.")
+        return None
 
     def _board_score(crun: tuple[int, int]) -> float:
         w = crun[1] - crun[0]
@@ -160,17 +191,18 @@ def _detect_board_and_rack(arr: np.ndarray) -> tuple[tuple[int, int, int, int], 
 
     bx0, bx1 = max(col_runs, key=_board_score)
 
-    # Expand vertically across full image within [bx0, bx1] so blank-cell rows don't truncate the board
-    full_col = (diff[:, bx0:bx1] > 12.0).mean(axis=1)
-    ry_all = _find_runs(full_col > 0.08, min_len=10, merge_gap=max(12, int(H * 0.03)))
+    # Expand vertically inside [bx0, bx1] with a bounded gap so blank-cell rows stay included
+    # while skipping the date header well above the board.
+    full_col = mask[:, bx0:bx1].mean(axis=1)
+    ry_all = _find_runs(full_col > 0.08, min_len=10, merge_gap=min(28, max(12, int(H * 0.045))))
     if ry_all:
-        # Pick the vertical run that overlaps the initial (by0, by1) band
         overlapping = [r for r in ry_all if r[1] > by0 and r[0] < by1]
         if overlapping:
             by0, by1 = overlapping[0][0], overlapping[-1][1]
+
     # Tighten horizontally inside [by0, by1]
-    sub = diff[by0:by1, bx0:bx1] > 12.0
-    rx = _find_runs(sub.mean(axis=0) > 0.12, min_len=10, merge_gap=max(12, int(W * 0.03)))
+    sub = mask[by0:by1, bx0:bx1]
+    rx = _find_runs(sub.mean(axis=0) > 0.12, min_len=10, merge_gap=min(20, max(10, int(W * 0.03))))
     if rx:
         bx0, bx1 = bx0 + rx[0][0], bx0 + rx[-1][1]
 
@@ -184,6 +216,33 @@ def _detect_board_and_rack(arr: np.ndarray) -> tuple[tuple[int, int, int, int], 
             rack_bbox = (rcols[0][0], ry0, rcols[-1][1], ry1)
 
     return (bx0, by0, bx1, by1), rack_bbox
+
+
+def _detect_board_and_rack(arr: np.ndarray) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int] | None]:
+    """Locate board bbox (x0, y0, x1, y1) and rack strip bbox (x0, y0, x1, y1).
+
+    Prefers pixels darker than the vertical background gradient so pale translucent
+    watermarks (e.g., strawberries) are completely ignored; falls back to unsigned
+    color distance for dark-mode themes.
+    """
+    H, W, _ = arr.shape
+    bg, diff = _estimate_bg_and_diff(arr)
+    bg_lum = 0.299 * bg[:, 0] + 0.587 * bg[:, 1] + 0.114 * bg[:, 2]
+    lum = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
+
+    dark_mask = (bg_lum[:, None] - lum) > 15.0
+    res = _detect_board_with_mask(dark_mask, H, W)
+    if res is not None:
+        (bx0, by0, bx1, by1), rack_bbox = res
+        bw, bh = bx1 - bx0, by1 - by0
+        if bw > 40 and bh > 40 and 0.65 <= (bw / bh) <= 1.5:
+            return (bx0, by0, bx1, by1), rack_bbox
+
+    # Dark-mode / inverted theme fallback
+    fallback = _detect_board_with_mask(diff > 15.0, H, W)
+    if fallback is not None:
+        return fallback
+    raise ValueError("Could not locate any game board region in screenshot.")
 
 
 def _segment_grid_cells(
@@ -248,6 +307,11 @@ def _classify_multiplier_cell(
     cell_med = np.median(inner.reshape(-1, 3), axis=0)
     dist = float(np.linalg.norm(cell_med - blank_color))
     if dist < 16.0:
+        return "", 1.0, ""
+    # Pale translucent watermarks (e.g. strawberries) brighten blank cells; real multiplier tiles are darker
+    cell_lum = float(0.299 * cell_med[0] + 0.587 * cell_med[1] + 0.114 * cell_med[2])
+    blank_lum = float(0.299 * blank_color[0] + 0.587 * blank_color[1] + 0.114 * blank_color[2])
+    if cell_lum > blank_lum + 6.0 and dist < 32.0:
         return "", 1.0, ""
 
     lum = 0.299 * inner[:, :, 0] + 0.587 * inner[:, :, 1] + 0.114 * inner[:, :, 2]

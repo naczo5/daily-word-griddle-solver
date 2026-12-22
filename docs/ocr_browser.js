@@ -74,60 +74,116 @@
     return runs;
   }
 
-  function computeBgDiff(rgb, W, H) {
+  function linearFit(xs, ys) {
+    const n = xs.length;
+    let sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (let i = 0; i < n; i++) {
+      const x = xs[i], y = ys[i];
+      sx += x; sy += y; sxx += x * x; sxy += x * y;
+    }
+    const denom = n * sxx - sx * sx;
+    if (Math.abs(denom) < 1e-6) return { a: 0, b: sy / Math.max(n, 1) };
+    const a = (n * sxy - sx * sy) / denom;
+    const b = (sy - a * sx) / n;
+    return { a, b };
+  }
+
+  function estimateBgAndDiff(rgb, W, H) {
     const margin = Math.max(6, Math.floor(W * 0.05));
-    const diff = new Float32Array(W * H);
-    const rs = [];
-    const gs = [];
-    const bs = [];
-    for (let y = 0; y < H; y++) {
-      rs.length = 0; gs.length = 0; bs.length = 0;
+    const sampleSideMaxStd = (y, x0, x1) => {
+      const cnt = x1 - x0;
+      let mr = 0, mg = 0, mb = 0;
+      const rs = [], gs = [], bs = [];
       const rowOff = y * W;
-      for (let x = 0; x < margin; x++) {
+      for (let x = x0; x < x1; x++) {
         const i = (rowOff + x) * 3;
-        rs.push(rgb[i]); gs.push(rgb[i + 1]); bs.push(rgb[i + 2]);
+        const r = rgb[i], g = rgb[i + 1], b = rgb[i + 2];
+        mr += r; mg += g; mb += b;
+        rs.push(r); gs.push(g); bs.push(b);
       }
-      for (let x = W - margin; x < W; x++) {
-        const i = (rowOff + x) * 3;
-        rs.push(rgb[i]); gs.push(rgb[i + 1]); bs.push(rgb[i + 2]);
+      mr /= cnt; mg /= cnt; mb /= cnt;
+      let vr = 0, vg = 0, vb = 0;
+      for (let k = 0; k < cnt; k++) {
+        vr += (rs[k] - mr) * (rs[k] - mr);
+        vg += (gs[k] - mg) * (gs[k] - mg);
+        vb += (bs[k] - mb) * (bs[k] - mb);
       }
-      const br = median(rs);
-      const bg = median(gs);
-      const bb = median(bs);
+      return {
+        maxStd: Math.sqrt(Math.max(vr, vg, vb) / cnt),
+        med: [median(rs), median(gs), median(bs)],
+      };
+    };
+
+    const ys = [], rVals = [], gVals = [], bVals = [];
+    for (let y = 0; y < H; y++) {
+      const l = sampleSideMaxStd(y, 0, margin);
+      const r = sampleSideMaxStd(y, W - margin, W);
+      if (Math.min(l.maxStd, r.maxStd) < 6.0) {
+        const med = l.maxStd <= r.maxStd ? l.med : r.med;
+        ys.push(y); rVals.push(med[0]); gVals.push(med[1]); bVals.push(med[2]);
+      }
+    }
+
+    const bg = new Float32Array(H * 3);
+    if (ys.length >= 10) {
+      const channels = [rVals, gVals, bVals];
+      for (let c = 0; c < 3; c++) {
+        const vals = channels[c];
+        let fit = linearFit(ys, vals);
+        const resids = ys.map((y, idx) => Math.abs(vals[idx] - (fit.a * y + fit.b)));
+        const thresh = Math.max(6.0, median(resids) * 3.0);
+        const kxs = [], kys = [];
+        for (let i = 0; i < ys.length; i++) {
+          if (resids[i] < thresh) { kxs.push(ys[i]); kys.push(vals[i]); }
+        }
+        if (kxs.length >= 5) fit = linearFit(kxs, kys);
+        for (let y = 0; y < H; y++) bg[y * 3 + c] = fit.a * y + fit.b;
+      }
+    } else {
+      for (let y = 0; y < H; y++) {
+        const l = sampleSideMaxStd(y, 0, margin);
+        const r = sampleSideMaxStd(y, W - margin, W);
+        const med = l.maxStd <= r.maxStd ? l.med : r.med;
+        bg[y * 3] = med[0]; bg[y * 3 + 1] = med[1]; bg[y * 3 + 2] = med[2];
+      }
+    }
+
+    const diff = new Float32Array(W * H);
+    for (let y = 0; y < H; y++) {
+      const rowOff = y * W;
+      const br = bg[y * 3], bgg = bg[y * 3 + 1], bb = bg[y * 3 + 2];
       for (let x = 0; x < W; x++) {
         const i = (rowOff + x) * 3;
-        const dr = rgb[i] - br;
-        const dg = rgb[i + 1] - bg;
-        const db = rgb[i + 2] - bb;
+        const dr = rgb[i] - br, dg = rgb[i + 1] - bgg, db = rgb[i + 2] - bb;
         diff[rowOff + x] = Math.sqrt(dr * dr + dg * dg + db * db);
       }
     }
-    return diff;
+    return { bg, diff };
   }
 
-  function detectBoardAndRack(diff, W, H) {
+  function detectWithMask(mask, W, H) {
     const rowFrac = new Float32Array(H);
+    const rowMask = new Uint8Array(H);
     for (let y = 0; y < H; y++) {
       let cnt = 0;
       const off = y * W;
-      for (let x = 0; x < W; x++) if (diff[off + x] > 12) cnt++;
+      for (let x = 0; x < W; x++) cnt += mask[off + x];
       rowFrac[y] = cnt / W;
+      rowMask[y] = rowFrac[y] > 0.10 ? 1 : 0;
     }
-    const rowMask = new Uint8Array(H);
-    for (let y = 0; y < H; y++) rowMask[y] = rowFrac[y] > 0.08 ? 1 : 0;
     const bands = findRuns(rowMask, Math.max(16, Math.floor(H * 0.04)), Math.max(6, Math.floor(H * 0.015)));
-    if (bands.length === 0) throw new Error("Could not locate any game board region in screenshot.");
+    if (bands.length === 0) return null;
 
     let [by0, by1] = bands.reduce((a, b) => (b[1] - b[0] > a[1] - a[0] ? b : a));
     const bh = by1 - by0;
     const colMask = new Uint8Array(W);
     for (let x = 0; x < W; x++) {
       let cnt = 0;
-      for (let y = by0; y < by1; y++) if (diff[y * W + x] > 12) cnt++;
+      for (let y = by0; y < by1; y++) cnt += mask[y * W + x];
       colMask[x] = cnt / bh > 0.12 ? 1 : 0;
     }
     const colRuns = findRuns(colMask, Math.max(60, Math.floor(W * 0.12)), Math.max(10, Math.floor(W * 0.02)));
-    if (colRuns.length === 0) throw new Error("Could not determine horizontal bounds of the game board.");
+    if (colRuns.length === 0) return null;
 
     let [bx0, bx1] = colRuns.reduce((best, cur) => {
       const bw = cur[1] - cur[0];
@@ -138,37 +194,35 @@
       return score > bbw * bh * Math.pow(bsq, 1.5) ? cur : best;
     });
 
-    // Expand vertically across full height within [bx0, bx1]
+    // Bounded gap expansion stays off the date header above the board
     const bwInit = bx1 - bx0;
     const fullRowMask = new Uint8Array(H);
     for (let y = 0; y < H; y++) {
       let cnt = 0;
       const off = y * W;
-      for (let x = bx0; x < bx1; x++) if (diff[off + x] > 12) cnt++;
+      for (let x = bx0; x < bx1; x++) cnt += mask[off + x];
       fullRowMask[y] = cnt / bwInit > 0.08 ? 1 : 0;
     }
-    const ryAll = findRuns(fullRowMask, 10, Math.max(12, Math.floor(H * 0.03)));
+    const ryAll = findRuns(fullRowMask, 10, Math.min(28, Math.max(12, Math.floor(H * 0.045))));
     const overlapping = ryAll.filter((r) => r[1] > by0 && r[0] < by1);
     if (overlapping.length > 0) {
       by0 = overlapping[0][0];
       by1 = overlapping[overlapping.length - 1][1];
     }
 
-    // Tighten horizontally
     const bh2 = by1 - by0;
     const txMask = new Uint8Array(bx1 - bx0);
     for (let x = bx0; x < bx1; x++) {
       let cnt = 0;
-      for (let y = by0; y < by1; y++) if (diff[y * W + x] > 12) cnt++;
+      for (let y = by0; y < by1; y++) cnt += mask[y * W + x];
       txMask[x - bx0] = cnt / bh2 > 0.12 ? 1 : 0;
     }
-    const rx = findRuns(txMask, 10, Math.max(12, Math.floor(W * 0.03)));
+    const rx = findRuns(txMask, 10, Math.min(20, Math.max(10, Math.floor(W * 0.03))));
     if (rx.length > 0) {
       bx1 = bx0 + rx[rx.length - 1][1];
       bx0 = bx0 + rx[0][0];
     }
 
-    // Locate rack below board
     let rackBbox = null;
     const below = bands.filter((b) => b[0] >= by1 - 4);
     if (below.length > 0) {
@@ -184,7 +238,7 @@
       const rcMask = new Uint8Array(W);
       for (let x = 0; x < W; x++) {
         let cnt = 0;
-        for (let y = ry0; y < ry1; y++) if (diff[y * W + x] > 12) cnt++;
+        for (let y = ry0; y < ry1; y++) cnt += mask[y * W + x];
         rcMask[x] = cnt / rh > 0.15 ? 1 : 0;
       }
       const rcols = findRuns(rcMask, Math.max(20, Math.floor(W * 0.05)), Math.max(8, Math.floor(W * 0.02)));
@@ -192,6 +246,33 @@
     }
 
     return { boardBbox: [bx0, by0, bx1, by1], rackBbox };
+  }
+
+  function detectBoardAndRack(rgb, bg, diff, W, H) {
+    // Prefer darker-than-background pixels so pale translucent watermarks (strawberries) vanish
+    const darkMask = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) {
+      const bgLum = 0.299 * bg[y * 3] + 0.587 * bg[y * 3 + 1] + 0.114 * bg[y * 3 + 2];
+      const off = y * W;
+      for (let x = 0; x < W; x++) {
+        const i = (off + x) * 3;
+        const lum = 0.299 * rgb[i] + 0.587 * rgb[i + 1] + 0.114 * rgb[i + 2];
+        darkMask[off + x] = bgLum - lum > 15.0 ? 1 : 0;
+      }
+    }
+    const res = detectWithMask(darkMask, W, H);
+    if (res) {
+      const [bx0, by0, bx1, by1] = res.boardBbox;
+      const bw = bx1 - bx0, bh = by1 - by0;
+      if (bw > 40 && bh > 40 && bw / bh >= 0.65 && bw / bh <= 1.5) return res;
+    }
+
+    // Dark-mode / inverted theme fallback
+    const absMask = new Uint8Array(W * H);
+    for (let i = 0; i < W * H; i++) absMask[i] = diff[i] > 15.0 ? 1 : 0;
+    const fb = detectWithMask(absMask, W, H);
+    if (fb) return fb;
+    throw new Error("Could not locate any game board region in screenshot.");
   }
 
   function segmentGridCells(rgb, W, boardBbox, rows, cols) {
@@ -289,6 +370,14 @@
     octx.fillRect(0, 0, out.width, out.height);
     octx.imageSmoothingEnabled = true;
     octx.drawImage(src, pad, pad, nw, targetHeight);
+    // Re-binarize upscaled glyph for crisp Tesseract edges
+    const odata = octx.getImageData(0, 0, out.width, out.height);
+    const od = odata.data;
+    for (let i = 0; i < od.length; i += 4) {
+      const bin = od[i] < 160 ? 0 : 255;
+      od[i] = bin; od[i + 1] = bin; od[i + 2] = bin; od[i + 3] = 255;
+    }
+    octx.putImageData(odata, 0, 0);
     return out;
   }
 
@@ -531,8 +620,8 @@
       rgb[j + 2] = rgba[i + 2];
     }
 
-    const diff = computeBgDiff(rgb, W, H);
-    const { boardBbox, rackBbox } = detectBoardAndRack(diff, W, H);
+    const { bg, diff } = estimateBgAndDiff(rgb, W, H);
+    const { boardBbox, rackBbox } = detectBoardAndRack(rgb, bg, diff, W, H);
     const cells = segmentGridCells(rgb, W, boardBbox, rows, cols);
 
     // Median blank cell fill color
@@ -580,11 +669,15 @@
             lums[y * iw + x] = 0.299 * rv + 0.587 * gv + 0.114 * bv;
           }
         }
-        const dr = median(rs) - blankR;
-        const dg = median(gs) - blankG;
-        const db = median(bs) - blankB;
+        const mr = median(rs), mg = median(gs), mb = median(bs);
+        const dr = mr - blankR;
+        const dg = mg - blankG;
+        const db = mb - blankB;
         const dist = Math.sqrt(dr * dr + dg * dg + db * db);
         if (dist < 16) { mrow.push(""); continue; }
+        const cellLum = 0.299 * mr + 0.587 * mg + 0.114 * mb;
+        const blankLum = 0.299 * blankR + 0.587 * blankG + 0.114 * blankB;
+        if (cellLum > blankLum + 6 && dist < 32) { mrow.push(""); continue; }
 
         const fillLum = median(lums);
         let found = "";

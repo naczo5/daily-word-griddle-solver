@@ -16,6 +16,7 @@ const BUILTIN_DICTS = {
 };
 
 const SAVED_DICT_KEY = "dwg_solver_saved_dict_v1";
+const BANNED_WORDS_KEY = "dwg_solver_banned_words_v1";
 
 const EXAMPLE_PUZZLE = {
   rows: 4,
@@ -38,6 +39,7 @@ const state = {
   tileValueOverrides: {},
   dictCache: new Map(), // id -> string[]
   customDicts: new Map(), // id -> { label, words }
+  bannedWords: new Set(),
   lastResult: null,
   activeSolIdx: 0,
   boardRevealed: false,
@@ -481,7 +483,36 @@ async function handleDictUpload(file) {
   }
 }
 
-async function runSolve() {
+function saveBannedWords() {
+  try {
+    localStorage.setItem(BANNED_WORDS_KEY, JSON.stringify([...state.bannedWords].sort()));
+  } catch { /* ignore */ }
+  updateBannedBtn();
+}
+
+function restoreBannedWords() {
+  try {
+    const raw = localStorage.getItem(BANNED_WORDS_KEY);
+    if (!raw) return;
+    const arr = JSON.parse(raw);
+    if (Array.isArray(arr)) {
+      for (const w of arr) {
+        if (typeof w === "string" && /^[A-Z]+$/.test(w)) state.bannedWords.add(w);
+      }
+    }
+  } catch { /* ignore */ }
+  updateBannedBtn();
+}
+
+function updateBannedBtn() {
+  const btn = $("btn-clear-banned");
+  if (!btn) return;
+  const n = state.bannedWords.size;
+  btn.textContent = `Reset excluded (${n})`;
+  btn.classList.toggle("hidden", n === 0);
+}
+
+async function runSolve({ keepRevealed = false } = {}) {
   const rack = ($("rack-input").value || "").toUpperCase().replace(/[^A-Z]/g, "");
   if (!rack) {
     $("results-error").textContent = "Please enter at least one rack letter.";
@@ -491,7 +522,7 @@ async function runSolve() {
 
   const seq = ++state.solveSeq;
   cancelAnimations();
-  state.boardRevealed = false;
+  if (!keepRevealed) state.boardRevealed = false;
   $("results-empty").classList.add("hidden");
   $("results-content").classList.add("hidden");
   $("results-error").classList.add("hidden");
@@ -512,7 +543,10 @@ async function runSolve() {
   const dictId = $("dict-select").value;
 
   try {
-    const words = await getDictionaryWords(dictId);
+    const rawWords = await getDictionaryWords(dictId);
+    const words = state.bannedWords.size > 0
+      ? rawWords.filter((w) => !state.bannedWords.has(w))
+      : rawWords;
     const data = await runSolverInWorker({
       multipliers: state.multipliers,
       rack,
@@ -531,8 +565,8 @@ async function runSolve() {
     if (seq !== state.solveSeq) return;
     state.lastResult = data;
     state.activeSolIdx = 0;
-    state.boardRevealed = false;
-    renderResults({ animateScore: true, animateBoard: false });
+    state.boardRevealed = keepRevealed;
+    renderResults({ animateScore: true, animateBoard: keepRevealed });
   } catch (err) {
     if (seq !== state.solveSeq) return;
     $("results-error").textContent = err.message;
@@ -677,10 +711,21 @@ function renderResults({ animateScore = false, animateBoard = false } = {}) {
           <span class="word-name">${escapeHtml(w.word)}</span>
           <span class="word-dir">${w.dir === "H" ? "Across" : "Down"}</span>
         </div>
-        <span class="word-pts">${w.score}</span>
+        <span class="word-right">
+          <span class="word-pts">${w.score}</span>
+          <button class="word-ban-btn" type="button" title="Exclude '${escapeHtml(w.word)}' and re-solve">×</button>
+        </span>
       </div>
       <div class="word-math">${math}</div>
     `;
+    const banBtn = card.querySelector(".word-ban-btn");
+    banBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      state.bannedWords.add(w.word);
+      saveBannedWords();
+      showNotice(`Excluded "${w.word}" (not accepted by game) and re-solved.`);
+      runSolve({ keepRevealed: true });
+    });
     card.addEventListener("mouseenter", () => {
       g.classList.add("highlighting");
       for (const t of w.tiles) cellEls[t.r][t.c].classList.add("hl");
@@ -840,10 +885,17 @@ window.addEventListener("paste", (e) => {
   }
 });
 $("btn-forget-dict").addEventListener("click", forgetLocalDict);
+$("btn-clear-banned").addEventListener("click", () => {
+  state.bannedWords.clear();
+  saveBannedWords();
+  showNotice("Cleared all excluded words.");
+  if (state.lastResult) runSolve({ keepRevealed: state.boardRevealed });
+});
 $("rack-input").addEventListener("keydown", (e) => {
   if (e.key === "Enter") runSolve();
 });
 
+restoreBannedWords();
 const savedDictId = restoreLocalDict();
 refreshDictSelect(savedDictId || "twl06");
 applyExample(false);

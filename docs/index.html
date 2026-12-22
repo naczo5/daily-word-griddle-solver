@@ -220,9 +220,12 @@
             <div class="breakdown">
               <div class="section-head">
                 <h3>Word-by-Word Breakdown</h3>
-                <span id="breakdown-sum" class="badge badge-dark">Total: 0</span>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <button id="btn-clear-banned" class="link-btn hidden" type="button">Reset excluded (0)</button>
+                  <span id="breakdown-sum" class="badge badge-dark">Total: 0</span>
+                </div>
               </div>
-              <p class="help-text">Hover a word to highlight it on the board.</p>
+              <p class="help-text">Hover a word to highlight it on the board. Click <strong>×</strong> if the game rejects a word to re-solve without it.</p>
               <div id="word-list" class="word-list"></div>
             </div>
           </div>

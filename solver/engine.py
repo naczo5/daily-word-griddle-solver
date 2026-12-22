@@ -34,6 +34,12 @@ MULT_MAP: dict[str, tuple[int, int]] = {
 
 BUILTIN_DICTS: list[dict[str, str | int]] = [
     {
+        "id": "wwf",
+        "label": "Words With Friends (NWL2023 + 119 2-letter)",
+        "path": str(DATA_DIR / "wwf.txt"),
+        "words": 196613,
+    },
+    {
         "id": "csw24",
         "label": "CSW24 (Collins 2024 — from UKNA.lxd)",
         "path": str(DATA_DIR / "csw24.txt"),
@@ -89,7 +95,7 @@ def solve_puzzle(
     multipliers: list[list[str]],
     rack: str,
     *,
-    dict_id: str = "csw24",
+    dict_id: str = "wwf",
     tile_values: dict[str, int] | None = None,
     value_preset: str = "wwf",
     min_word_len: int = 2,

@@ -43,12 +43,12 @@ Then open [http://127.0.0.1:8765](http://127.0.0.1:8765).
 ## Dictionaries
 
 - **Bundled out of the box**:
-  - **ENABLE1** ([`dolph/dictionary`](https://github.com/dolph/dictionary)) — open word list, base of classic Words With Friends
+  - **Words With Friends (default)** — `NWL2023` (196,601 words) merged with the 119 official Words With Friends 2-letter words (including `IO`, `OK`, `DA`, `DI`, `EE`, `EO`, `EW`, `FI`, `FU`, `GI`, `JA`, `JE`, `OO`, `OU`, `PO`, `TE`, `VU`, `WO`, `YI`). Accepts `IO`, `LAH`, `OK`, `UTE` and rejects `LUSK` — matches Daily Word Griddle's live validation and hits **102** out of the box!
   - **TWL06** ([gist](https://gist.github.com/deostroll/7693b6f3d48b44a89ee5f57bf750bd32)) — 2006 North American tournament word list
-- **CSW24 (`UKNA.lxd`, optional — recommended for exact Daily Word Griddle scores)**:
+  - **ENABLE1** ([`dolph/dictionary`](https://github.com/dolph/dictionary)) — open word list, base of classic Words With Friends
+- **CSW24 (`UKNA.lxd`, optional)**:
   - Download **Collins Word List 2024 for LeXpert** from the [official Collins Scrabble Tools page](https://scrabble.collinsdictionary.com/tools/).
-  - **On GitHub Pages**: click **+ Load .txt / .lxd locally** and select the `.lxd` file. It is decoded strictly in your browser (never uploaded) and saved in `localStorage` as your default on that device.
-  - **Locally**: run `python3 scripts/decode_lxd.py path/to/UKNA.lxd data/csw24.txt` and `python3 app.py` will automatically default to it.
+  - Note: CSW24 accepts some words that Daily Word Griddle rejects (e.g., `LUSK`). If a word is rejected in-game, click **×** on its word card to exclude it and re-solve automatically.
 
 *(CSW24 is excluded from git because it is licensed by HarperCollins.)*
 
@@ -56,7 +56,6 @@ Then open [http://127.0.0.1:8765](http://127.0.0.1:8765).
 
 - **Rack**: `K(5) I(1) L(2) T(1) S(1) H(3) O(1) E(1) U(2) A(1)` (Words With Friends values)
 - **Multipliers**: `(0,1) 2×W`, `(0,3) 3×L`, `(1,2) 2×L`, `(3,1) 3×L`
-- **Proven Optimal Score (CSW24 / `UKNA.lxd`)**: **102** (ceiling bound: 104, exact match in both C++ and JS Web Worker)
-  - `#1`: `LAH(24) + UTE(5) + IS(2) + OK(16) + IO(2) + LUSK(40) + AT(3) + HE(10)` = **102**
-  - `#2`: `LEK(36) + UTA(5) + IS(2) + OH(10) + IO(2) + LUSH(28) + ET(3) + KA(16)` = **102**
-- **TWL06 / ENABLE1**: **100** (neither includes `LAH`, `OK`, `IO`, or `LUSK`)
+- **Proven Optimal Score (default WWF = NWL2023 + 119 2-letter)**: **102** (ceiling bound: 104, **100% valid in-game**)
+  - `#1`: `LEK(36) + UTA(5) + IS(2) + OH(10) + IO(2) + LUSH(28) + ET(3) + KA(16)` = **102**
+- **TWL06 / ENABLE1**: **100** (missing `IO`, `LAH`, `OK`)

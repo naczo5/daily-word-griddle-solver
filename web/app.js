@@ -267,7 +267,7 @@ function renderRack() {
 
 function populateDictionaries(dicts, selectedId = null) {
   const sel = $("dict-select");
-  const prev = selectedId || sel.value || "csw24";
+  const prev = selectedId || sel.value || "wwf";
   sel.innerHTML = "";
   for (const d of dicts) {
     const opt = document.createElement("option");
@@ -316,7 +316,7 @@ async function loadMeta() {
     const data = await res.json();
     state.presets = data.presets;
     state.example = data.example;
-    populateDictionaries(data.dictionaries, "csw24");
+    populateDictionaries(data.dictionaries, "wwf");
     applyExample(false);
   } catch (err) {
     showWarnings([`Could not load server metadata (${err.message}). Make sure app.py is running.`]);
@@ -328,7 +328,7 @@ function applyExample(autoSolve = false) {
   const ex = state.example;
   state.tileValueOverrides = {};
   $("value-preset").value = ex.value_preset || "wwf";
-  $("dict-select").value = ex.dict_id || "csw24";
+  $("dict-select").value = ex.dict_id || "wwf";
   initGrid(ex.rows, ex.cols, ex.multipliers);
   $("rack-input").value = ex.rack;
   renderRack();

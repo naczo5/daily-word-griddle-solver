@@ -88,7 +88,7 @@ class Handler(BaseHTTPRequestHandler):
                     ],
                     "rack": "KILTSHOEUA",
                     "value_preset": "wwf",
-                    "dict_id": "csw24",
+                    "dict_id": "wwf",
                 },
             })
             return
@@ -118,7 +118,7 @@ class Handler(BaseHTTPRequestHandler):
                 result = solve_puzzle(
                     multipliers=body["multipliers"],
                     rack=body["rack"],
-                    dict_id=body.get("dict_id", "csw24"),
+                    dict_id=body.get("dict_id", "wwf"),
                     tile_values=body.get("tile_values"),
                     value_preset=body.get("value_preset", "wwf"),
                     min_word_len=int(body.get("min_word_len", 2)),

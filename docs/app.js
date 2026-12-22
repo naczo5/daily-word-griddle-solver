@@ -11,6 +11,7 @@ const MULT_LABELS = {
 };
 
 const BUILTIN_DICTS = {
+  wwf: { label: "Words With Friends (NWL2023 + 119 2-letter, 31,633 words)", url: "data/wwf_2to6.txt" },
   twl06: { label: "TWL06 (lengths 2–6, 29,872 words)", url: "data/twl06_2to6.txt" },
   enable1: { label: "ENABLE1 (lengths 2–6, 28,839 words)", url: "data/enable1_2to6.txt" },
 };
@@ -342,7 +343,7 @@ async function getDictionaryWords(dictId) {
 
 function refreshDictSelect(selectedId = null) {
   const sel = $("dict-select");
-  const prev = selectedId || sel.value || "twl06";
+  const prev = selectedId || sel.value || "wwf";
   sel.innerHTML = "";
   for (const [id, info] of Object.entries(BUILTIN_DICTS)) {
     const opt = document.createElement("option");
@@ -446,8 +447,8 @@ function forgetLocalDict() {
   } catch { /* ignore */ }
   state.customDicts.clear();
   $("btn-forget-dict").classList.add("hidden");
-  refreshDictSelect("twl06");
-  showNotice("Cleared saved local dictionary. Switched back to TWL06.");
+  refreshDictSelect("wwf");
+  showNotice("Cleared saved local dictionary. Switched back to Words With Friends (NWL2023 + 119 2-letter).");
 }
 
 async function handleDictUpload(file) {
@@ -897,5 +898,5 @@ $("rack-input").addEventListener("keydown", (e) => {
 
 restoreBannedWords();
 const savedDictId = restoreLocalDict();
-refreshDictSelect(savedDictId || "twl06");
+refreshDictSelect(savedDictId || "wwf");
 applyExample(false);

@@ -40,6 +40,18 @@ python3 app.py
 
 Then open [http://127.0.0.1:8765](http://127.0.0.1:8765).
 
+## Dictionaries
+
+- **Bundled out of the box**:
+  - **ENABLE1** ([`dolph/dictionary`](https://github.com/dolph/dictionary)) — open word list, base of classic Words With Friends
+  - **TWL06** ([gist](https://gist.github.com/deostroll/7693b6f3d48b44a89ee5f57bf750bd32)) — 2006 North American tournament word list
+- **CSW24 (`UKNA.lxd`, optional — recommended for exact Daily Word Griddle scores)**:
+  - Download **Collins Word List 2024 for LeXpert** from the [official Collins Dictionary Tools page](https://www.collinsdictionary.com/tools/).
+  - **On GitHub Pages**: click **+ Load .txt / .lxd locally** and select the `.lxd` file. It is decoded strictly in your browser (never uploaded) and saved in `localStorage` as your default on that device.
+  - **Locally**: run `python3 scripts/decode_lxd.py path/to/UKNA.lxd data/csw24.txt` and `python3 app.py` will automatically default to it.
+
+*(CSW24 is excluded from git because it is licensed by HarperCollins.)*
+
 ## Verification (Dec 22, 2026 Board)
 
 - **Rack**: `K(5) I(1) L(2) T(1) S(1) H(3) O(1) E(1) U(2) A(1)` (Words With Friends values)

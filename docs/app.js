@@ -15,6 +15,8 @@ const BUILTIN_DICTS = {
   enable1: { label: "ENABLE1 (lengths 2–6, 28,839 words)", url: "data/enable1_2to6.txt" },
 };
 
+const SAVED_DICT_KEY = "dwg_solver_saved_dict_v1";
+
 const EXAMPLE_PUZZLE = {
   rows: 4,
   cols: 4,
@@ -406,6 +408,46 @@ async function handleScreenshotFile(file) {
   }
 }
 
+function saveLocalDict(id, label, words) {
+  try {
+    // Only persist lengths 2..6 to stay well under localStorage quota (~270 KB for CSW24)
+    const compact = words.filter((w) => w.length >= 2 && w.length <= 6);
+    localStorage.setItem(SAVED_DICT_KEY, JSON.stringify({ id, label, words: compact }));
+    $("btn-forget-dict").classList.remove("hidden");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function restoreLocalDict() {
+  try {
+    const raw = localStorage.getItem(SAVED_DICT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.id !== "string" || !Array.isArray(parsed.words) || parsed.words.length === 0) {
+      return null;
+    }
+    const cleanWords = parsed.words.filter((w) => typeof w === "string" && /^[A-Z]{2,8}$/.test(w));
+    if (cleanWords.length === 0) return null;
+    state.customDicts.set(parsed.id, { label: parsed.label || `Saved: ${parsed.id}`, words: cleanWords });
+    $("btn-forget-dict").classList.remove("hidden");
+    return parsed.id;
+  } catch {
+    return null;
+  }
+}
+
+function forgetLocalDict() {
+  try {
+    localStorage.removeItem(SAVED_DICT_KEY);
+  } catch { /* ignore */ }
+  state.customDicts.clear();
+  $("btn-forget-dict").classList.add("hidden");
+  refreshDictSelect("twl06");
+  showNotice("Cleared saved local dictionary. Switched back to TWL06.");
+}
+
 async function handleDictUpload(file) {
   if (!file) return;
   showNotice("");
@@ -416,7 +458,6 @@ async function handleDictUpload(file) {
     if (file.name.toLowerCase().endsWith(".lxd")) {
       const buf = await file.arrayBuffer();
       const decoded = window.LxdDecoder.decodeLxdBuffer(buf);
-      // Keep lengths 2..8 for fast in-browser solving
       words = decoded.words.filter((w) => w.length >= 2 && w.length <= 8);
       label = `Local: ${decoded.meta.name || file.name} (${words.length.toLocaleString()} words, 2–8)`;
     } else {
@@ -429,8 +470,12 @@ async function handleDictUpload(file) {
     }
     const id = `local:${file.name}`;
     state.customDicts.set(id, { label, words });
+    const persisted = saveLocalDict(id, `Saved: ${file.name} (lengths 2–6)`, words);
     refreshDictSelect(id);
-    showNotice(`Loaded "${file.name}" locally in your browser (${words.length.toLocaleString()} words, length 2–8).`);
+    showNotice(
+      `Loaded "${file.name}" locally in your browser (${words.length.toLocaleString()} words, length 2–8)` +
+      (persisted ? " and saved it as your default on this device." : ".")
+    );
   } catch (err) {
     showWarnings([`Dictionary load failed: ${err.message}`]);
   }
@@ -794,9 +839,11 @@ window.addEventListener("paste", (e) => {
     }
   }
 });
+$("btn-forget-dict").addEventListener("click", forgetLocalDict);
 $("rack-input").addEventListener("keydown", (e) => {
   if (e.key === "Enter") runSolve();
 });
 
-refreshDictSelect("twl06");
+const savedDictId = restoreLocalDict();
+refreshDictSelect(savedDictId || "twl06");
 applyExample(false);

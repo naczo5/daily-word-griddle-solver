@@ -1,0 +1,50 @@
+<img src="assets/icon.svg" width="64" height="64" alt="">
+
+# Daily Word Griddle Solver
+
+An exact mathematical solver for **Daily Word Griddle** available in **two modes**:
+
+1. **100% Static Web App (GitHub Pages ready — [`docs/`](docs/))**
+   - Pure JavaScript exact branch-and-bound solver running in a Web Worker (same node count & proof as C++, ~0.5 s on 4×4)
+   - Client-side screenshot OCR via HTML5 Canvas + Tesseract.js (nothing uploaded)
+   - Client-side `.lxd` / `.txt` dictionary loader — drop your own `UKNA.lxd` (CSW24) privately in your browser
+   - Ships compact public word lists (`twl06_2to6.txt`, `enable1_2to6.txt`, 368 KB total)
+   - Score-first spoiler gate with animated score rolling, celebration burst, staggered tile drop-ins, and word-by-word score tally
+
+2. **Local Native App (`python3 app.py`)**
+   - Compiled C++17 solver (`solver/solver.cpp`, ~135 ms on 4×4)
+   - System Tesseract OCR (`solver/screenshot_parser.py`, ~5 s)
+   - Loads local `data/csw24.txt` (gitignored so copyrighted Collins CSW24 isn't pushed publicly)
+
+## Quick Start (GitHub Pages)
+
+In your GitHub repository settings: **Settings → Pages → Source: Deploy from a branch → `main` / `/docs`**.
+
+Or preview locally with any static server:
+```bash
+python3 -m http.server -d docs 8080
+```
+
+## Quick Start (Local Native App)
+
+```bash
+# 1. Compile the C++ solver
+g++ -O3 -std=c++17 solver/solver.cpp -o solver/solver
+
+# 2. (Optional) Decode your own UKNA.lxd (CSW24)
+python3 scripts/decode_lxd.py path/to/UKNA.lxd data/csw24.txt
+
+# 3. Launch the local server
+python3 app.py
+```
+
+Then open [http://127.0.0.1:8765](http://127.0.0.1:8765).
+
+## Verification (Dec 22, 2026 Board)
+
+- **Rack**: `K(5) I(1) L(2) T(1) S(1) H(3) O(1) E(1) U(2) A(1)` (Words With Friends values)
+- **Multipliers**: `(0,1) 2×W`, `(0,3) 3×L`, `(1,2) 2×L`, `(3,1) 3×L`
+- **Proven Optimal Score (CSW24 / `UKNA.lxd`)**: **102** (ceiling bound: 104, exact match in both C++ and JS Web Worker)
+  - `#1`: `LAH(24) + UTE(5) + IS(2) + OK(16) + IO(2) + LUSK(40) + AT(3) + HE(10)` = **102**
+  - `#2`: `LEK(36) + UTA(5) + IS(2) + OH(10) + IO(2) + LUSH(28) + ET(3) + KA(16)` = **102**
+- **TWL06 / ENABLE1**: **100** (neither includes `LAH`, `OK`, `IO`, or `LUSK`)

@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Compiled native solver binary
+solver/solver
+
+# Local / copyrighted dictionary data (keep local only; load UKNA.lxd in browser for Pages)
+data/csw24.txt
+data/custom/
+*.lxd
+
+# OS / editor
+.DS_Store
+*.swp

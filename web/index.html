@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Daily Word Griddle Solver</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div>
+        <h1>Daily Word Griddle Solver</h1>
+        <p class="subtitle">Exact branch-and-bound optimizer with screenshot auto-import &amp; manual board editor</p>
+      </div>
+      <div class="header-actions">
+        <button id="btn-example" class="btn btn-ghost" type="button">Load Dec 22 Example</button>
+        <button id="btn-clear" class="btn btn-ghost" type="button">Clear Board</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <!-- Left: Input / Editor -->
+      <section class="card panel-input">
+        <div class="section-head">
+          <h2>1. Screenshot Auto-Import</h2>
+          <span class="hint">Upload, drag &amp; drop, or press <kbd>Ctrl+V</kbd></span>
+        </div>
+
+        <label id="dropzone" class="dropzone" for="file-screenshot">
+          <input id="file-screenshot" type="file" accept="image/*" hidden />
+          <div class="dropzone-inner">
+            <span class="dropzone-icon">📷</span>
+            <div>
+              <strong id="dropzone-title">Drop a Daily Word Griddle screenshot</strong>
+              <div class="dropzone-sub" id="dropzone-sub">Automatically detects multipliers, letters, and tile point values</div>
+            </div>
+          </div>
+        </label>
+
+        <div id="parse-notice" class="notice hidden"></div>
+        <div id="parse-warnings" class="warnings hidden"></div>
+
+        <div id="overlay-wrap" class="overlay-wrap hidden">
+          <div class="overlay-head">
+            <span>Detection preview</span>
+            <button id="btn-toggle-overlay" class="link-btn" type="button">Hide</button>
+          </div>
+          <img id="overlay-img" alt="Detected board and rack overlay" />
+        </div>
+
+        <hr class="divider" />
+
+        <div class="section-head">
+          <h2>2. Board Multipliers</h2>
+          <div class="inline-controls">
+            <label class="mini-label">
+              Grid
+              <select id="grid-size">
+                <option value="4x4" selected>4 × 4</option>
+                <option value="5x5">5 × 5</option>
+                <option value="6x6">6 × 6</option>
+              </select>
+            </label>
+          </div>
+        </div>
+        <p class="help-text">Click a cell to cycle: <strong>Normal → 2×L → 3×L → 2×W → 3×W</strong> (right-click reverses).</p>
+
+        <div id="editor-grid" class="grid editor-grid" aria-label="Multiplier board editor"></div>
+
+        <hr class="divider" />
+
+        <div class="section-head">
+          <h2>3. Rack Letters &amp; Values</h2>
+          <div class="inline-controls">
+            <label class="mini-label">
+              Values
+              <select id="value-preset">
+                <option value="wwf" selected>Words With Friends</option>
+                <option value="scrabble">Scrabble</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div class="rack-input-row">
+          <input id="rack-input" type="text" placeholder="Type rack letters, e.g. KILTSHOEUA" spellcheck="false" autocomplete="off" />
+          <span id="rack-count" class="badge">0 tiles</span>
+        </div>
+        <div id="rack-chips" class="rack-chips" aria-label="Rack tiles with editable values"></div>
+        <p class="help-text">Click a tile's point number badge to override its value.</p>
+
+        <hr class="divider" />
+
+        <div class="section-head">
+          <h2>4. Dictionary &amp; Rules</h2>
+          <label class="link-btn upload-dict-btn">
+            + Upload .txt / .lxd
+            <input id="file-dict" type="file" accept=".txt,.lxd" hidden />
+          </label>
+        </div>
+
+        <div class="options-grid">
+          <label class="field span-2">
+            <span>Dictionary</span>
+            <select id="dict-select"></select>
+          </label>
+          <label class="field">
+            <span>Min word length</span>
+            <select id="min-len">
+              <option value="2" selected>2 letters</option>
+              <option value="3">3 letters</option>
+              <option value="4">4 letters</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Word multiplier stacking</span>
+            <select id="wm-mode">
+              <option value="multiplicative" selected>Multiplicative (2×2 = 4×)</option>
+              <option value="additive">Additive (2×2 = 3×)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Top solutions</span>
+            <input id="top-k" type="number" min="1" max="20" value="5" />
+          </label>
+          <label class="field">
+            <span>All-tiles bonus</span>
+            <input id="all-bonus" type="number" min="0" max="100" value="0" />
+          </label>
+        </div>
+
+        <div class="checks">
+          <label class="check"><input id="req-connected" type="checkbox" checked /> Connected words only</label>
+          <label class="check"><input id="req-all-tiles" type="checkbox" /> Must use all rack tiles</label>
+        </div>
+
+        <button id="btn-solve" class="btn btn-primary btn-solve" type="button">
+          Find Best Mathematical Solution
+        </button>
+      </section>
+
+      <!-- Right: Results -->
+      <section class="card panel-results">
+        <div id="results-empty" class="empty-state">
+          <div class="empty-icon">🧮</div>
+          <h3>Ready to solve</h3>
+          <p>Drop a screenshot, enter the board &amp; rack manually, or click <strong>Load Dec 22 Example</strong> to verify the 102-point optimum.</p>
+        </div>
+
+        <div id="results-loading" class="empty-state hidden">
+          <div class="calculating-orbit">
+            <div class="spinner"></div>
+          </div>
+          <h3>Calculating mathematical optimum…</h3>
+          <div id="loading-score-ticker" class="loading-ticker">--</div>
+          <p>Running exact branch-and-bound over all valid board placements.</p>
+        </div>
+
+        <div id="results-error" class="error-box hidden"></div>
+
+        <div id="results-content" class="hidden">
+          <div class="hero" id="hero-card">
+            <div class="hero-main">
+              <div class="hero-label">Best Total Score</div>
+              <div class="hero-score-row">
+                <span id="hero-score" class="hero-score">0</span>
+                <span id="hero-status" class="status-pill">OPTIMAL</span>
+              </div>
+              <div id="hero-meta-line" class="hero-meta-line"></div>
+              <canvas id="score-burst" class="score-burst" aria-hidden="true"></canvas>
+            </div>
+            <div class="hero-stats">
+              <div><span id="stat-time">0 ms</span><small>solve time</small></div>
+              <div><span id="stat-nodes">0</span><small>nodes explored</small></div>
+              <div><span id="stat-words">0</span><small>playable words</small></div>
+              <div><span id="stat-ub">0</span><small>ceiling bound</small></div>
+            </div>
+          </div>
+
+          <div id="spoiler-gate" class="spoiler-gate">
+            <div class="spoiler-icon">🔒</div>
+            <h3>Solution board is hidden</h3>
+            <p>Try finding the <strong id="spoiler-target-score">0</strong>-point layout yourself first, or reveal the exact placement with animated step-by-step scoring.</p>
+            <div class="spoiler-actions">
+              <button id="btn-reveal-board" class="btn btn-primary btn-reveal" type="button">
+                Reveal Solution Board
+              </button>
+            </div>
+          </div>
+
+          <div id="solution-details" class="solution-details hidden">
+            <div class="details-toolbar">
+              <div id="sol-tabs" class="sol-tabs"></div>
+              <div class="toolbar-actions">
+                <button id="btn-replay-anim" class="btn btn-ghost btn-sm" type="button">↻ Replay</button>
+                <button id="btn-hide-board" class="btn btn-ghost btn-sm" type="button">Hide Board</button>
+              </div>
+            </div>
+
+            <div class="solved-board-wrap">
+              <div id="solved-grid" class="grid solved-grid"></div>
+              <div id="anim-running-bar" class="anim-running-bar hidden">
+                <span>Live tally:</span>
+                <strong id="anim-running-word">—</strong>
+                <span id="anim-running-score" class="badge badge-dark">0 pts</span>
+              </div>
+            </div>
+
+            <div class="breakdown">
+              <div class="section-head">
+                <h3>Word-by-Word Breakdown</h3>
+                <span id="breakdown-sum" class="badge badge-dark">Total: 0</span>
+              </div>
+              <p class="help-text">Hover a word to highlight it on the board.</p>
+              <div id="word-list" class="word-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

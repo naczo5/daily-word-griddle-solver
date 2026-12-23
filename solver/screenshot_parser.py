@@ -379,13 +379,16 @@ def _classify_multiplier_cell(
 
 
 def _segment_rack_tiles(arr: np.ndarray, rack_bbox: tuple[int, int, int, int]) -> list[tuple[int, int, int, int]]:
-    """Segment individual square tiles from the rack strip, ignoring side circular buttons."""
+    """Segment individual square tiles from the rack strip, ignoring side circular buttons.
+
+    Uses bright white letter centroids + median pitch when spacing is regular (theme-proof:
+    works identically on vivid red, dark brown/molasses, blue, or grayscale tiles!).
+    """
     rx0, ry0, rx1, ry1 = rack_bbox
     strip = arr[ry0:ry1, rx0:rx1]
-    sh = strip.shape[0]
+    sh, sw, _ = strip.shape
 
     sat = strip.max(axis=2) - strip.min(axis=2)
-    # High saturation isolates glossy tiles cleanly from pale background brackets
     tile_mask = sat > max(80.0, float(np.percentile(sat, 60)) * 0.6)
     if tile_mask.mean() < 0.12:
         diff = _compute_bg_diff(strip)
@@ -406,19 +409,46 @@ def _segment_rack_tiles(arr: np.ndarray, rack_bbox: tuple[int, int, int, int]) -
     tile_h = ty1 - ty0
     rack_w = cx1 - cx0
 
-    # Also detect tiles by their bright white central letters inside the rack cluster
+    # Find bright white central letters inside the rack cluster (works on any dark/saturated tile!)
     rack_arr = strip[ty0:ty1, cx0:cx1]
     rlum = 0.299 * rack_arr[:, :, 0] + 0.587 * rack_arr[:, :, 1] + 0.114 * rack_arr[:, :, 2]
     rsat = rack_arr.max(axis=2) - rack_arr.min(axis=2)
-    letter_band = (rlum[int(tile_h * 0.22):int(tile_h * 0.88), :] > 215) & (rsat[int(tile_h * 0.22):int(tile_h * 0.88), :] < 65)
+    lband_y0, lband_y1 = int(tile_h * 0.22), int(tile_h * 0.88)
+    letter_band = (rlum[lband_y0:lband_y1, :] > 205) & (rsat[lband_y0:lband_y1, :] < 75)
     letter_runs = _find_runs(letter_band.any(axis=0), min_len=3, merge_gap=3)
 
-    # Estimate tile count from width/height ratio; prefer letter_runs count when consistent
+    # Check if letter_runs form a clean, regularly spaced row of tiles
+    # (prevents dark/thick outer rack frames from inflating tile_h and undercounting tiles!)
+    if len(letter_runs) >= 3:
+        centers = [0.5 * (a + b) for a, b in letter_runs]
+        gaps = np.array([centers[i + 1] - centers[i] for i in range(len(centers) - 1)], dtype=np.float32)
+        med_gap = float(np.median(gaps))
+        # Regular spacing: every gap within ±25% of the median pitch and pitch looks tile-sized
+        if med_gap >= 16.0 and np.all((gaps >= 0.75 * med_gap) & (gaps <= 1.25 * med_gap)):
+            half = 0.5 * med_gap
+            # Tighten vertical bounds tightly around the letter baseline (avoids outer rack border!)
+            lrow_runs = _find_runs(letter_band.any(axis=1), min_len=4, merge_gap=3)
+            if lrow_runs:
+                lr0, lr1 = lband_y0 + lrow_runs[0][0], lband_y0 + lrow_runs[-1][1]
+                lmid = 0.5 * (lr0 + lr1)
+                # Center letter sits slightly below tile center (~55% down from top), tile height ≈ pitch
+                v_ty0 = max(ty0, int(round(lmid - 0.56 * med_gap)))
+                v_ty1 = min(ty1, int(round(lmid + 0.44 * med_gap)))
+                if v_ty1 - v_ty0 >= 0.65 * med_gap:
+                    ty0, ty1 = v_ty0, v_ty1
+            tiles: list[tuple[int, int, int, int]] = []
+            for ctr in centers:
+                a = max(0, int(round(cx0 + ctr - half)))
+                b = min(strip.shape[1], int(round(cx0 + ctr + half)))
+                tiles.append((rx0 + a, ry0 + ty0, rx0 + b, ry0 + ty1))
+            return tiles
+
+    # Fallback: estimate tile count from width/height ratio
     est_n = max(1, int(round(rack_w / max(tile_h * 1.03, 1))))
     n_tiles = len(letter_runs) if (len(letter_runs) >= 2 and abs(len(letter_runs) - est_n) <= 1) else est_n
 
     step = rack_w / n_tiles
-    tiles: list[tuple[int, int, int, int]] = []
+    tiles = []
     for k in range(n_tiles):
         a = int(round(cx0 + k * step))
         b = int(round(cx0 + (k + 1) * step))

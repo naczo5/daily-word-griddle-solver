@@ -454,17 +454,57 @@
     const ty1 = yRuns[yRuns.length - 1][1];
     const tileH = ty1 - ty0;
 
+    const lbandY0 = Math.floor(tileH * 0.22);
+    const lbandY1 = Math.floor(tileH * 0.88);
     const lCol = new Uint8Array(rackW);
+    const lRow = new Uint8Array(Math.max(1, lbandY1 - lbandY0));
     for (let x = 0; x < rackW; x++) {
-      for (let y = Math.floor(tileH * 0.22); y < Math.floor(tileH * 0.88); y++) {
+      for (let y = lbandY0; y < lbandY1; y++) {
         const i = ((ry0 + ty0 + y) * W + (rx0 + cx0 + x)) * 3;
         const r = rgb[i], g = rgb[i + 1], b = rgb[i + 2];
         const lum = 0.299 * r + 0.587 * g + 0.114 * b;
         const sat = Math.max(r, g, b) - Math.min(r, g, b);
-        if (lum > 215 && sat < 65) { lCol[x] = 1; break; }
+        if (lum > 205 && sat < 75) {
+          lCol[x] = 1;
+          lRow[y - lbandY0] = 1;
+        }
       }
     }
     const lRuns = findRuns(lCol, 3, 3);
+
+    // Regular white-letter spacing detector: immune to dark/low-saturation tile themes
+    // and thick outer rack borders that inflate tileH and undercount tiles (e.g. 8 instead of 10).
+    if (lRuns.length >= 3) {
+      const centers = lRuns.map(([a, b]) => 0.5 * (a + b));
+      const gaps = [];
+      for (let i = 0; i < centers.length - 1; i++) gaps.push(centers[i + 1] - centers[i]);
+      const medGap = median(gaps);
+      const regular = medGap >= 16 && gaps.every((g) => g >= 0.75 * medGap && g <= 1.25 * medGap);
+      if (regular) {
+        const half = 0.5 * medGap;
+        let vTy0 = ty0;
+        let vTy1 = ty1;
+        const lRowRuns = findRuns(lRow, 4, 3);
+        if (lRowRuns.length > 0) {
+          const lr0 = lbandY0 + lRowRuns[0][0];
+          const lr1 = lbandY0 + lRowRuns[lRowRuns.length - 1][1];
+          const lMid = 0.5 * (lr0 + lr1);
+          const cand0 = Math.max(ty0, Math.round(lMid - 0.56 * medGap));
+          const cand1 = Math.min(ty1, Math.round(lMid + 0.44 * medGap));
+          if (cand1 - cand0 >= 0.65 * medGap) {
+            vTy0 = cand0;
+            vTy1 = cand1;
+          }
+        }
+        return centers.map((ctr) => [
+          rx0 + Math.max(0, Math.round(cx0 + ctr - half)),
+          ry0 + vTy0,
+          rx0 + Math.min(sw, Math.round(cx0 + ctr + half)),
+          ry0 + vTy1,
+        ]);
+      }
+    }
+
     const estN = Math.max(1, Math.round(rackW / Math.max(tileH * 1.03, 1)));
     const nTiles = lRuns.length >= 2 && Math.abs(lRuns.length - estN) <= 1 ? lRuns.length : estN;
     const step = rackW / nTiles;

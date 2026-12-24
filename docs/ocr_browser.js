@@ -161,70 +161,88 @@
     return { bg, diff };
   }
 
-  function detectWithMask(mask, W, H) {
+  function detectWithMask(mask, W, H, rowThresh = 0.10, colThresh = 0.12) {
     const rowFrac = new Float32Array(H);
     const rowMask = new Uint8Array(H);
+    const rackRowMask = new Uint8Array(H);
     for (let y = 0; y < H; y++) {
       let cnt = 0;
       const off = y * W;
       for (let x = 0; x < W; x++) cnt += mask[off + x];
       rowFrac[y] = cnt / W;
-      rowMask[y] = rowFrac[y] > 0.10 ? 1 : 0;
+      rowMask[y] = rowFrac[y] > rowThresh ? 1 : 0;
+      rackRowMask[y] = rowFrac[y] > 0.10 ? 1 : 0;
     }
-    const bands = findRuns(rowMask, Math.max(16, Math.floor(H * 0.04)), Math.max(6, Math.floor(H * 0.015)));
+    const minBand = Math.max(16, Math.floor(H * 0.04));
+    const mergeBand = Math.max(6, Math.floor(H * 0.015));
+    const bands = findRuns(rowMask, minBand, mergeBand);
     if (bands.length === 0) return null;
 
-    let [by0, by1] = bands.reduce((a, b) => (b[1] - b[0] > a[1] - a[0] ? b : a));
-    const bh = by1 - by0;
-    const colMask = new Uint8Array(W);
-    for (let x = 0; x < W; x++) {
-      let cnt = 0;
-      for (let y = by0; y < by1; y++) cnt += mask[y * W + x];
-      colMask[x] = cnt / bh > 0.12 ? 1 : 0;
-    }
-    const colRuns = findRuns(colMask, Math.max(60, Math.floor(W * 0.12)), Math.max(10, Math.floor(W * 0.02)));
-    if (colRuns.length === 0) return null;
+    let bestCand = null;
+    let bestScore = -1;
+    const minH = Math.max(40, Math.floor(H * 0.15));
+    const minColLen = Math.max(60, Math.floor(W * 0.12));
+    const colMerge = Math.max(10, Math.floor(W * 0.02));
+    const vMerge = Math.min(28, Math.max(12, Math.floor(H * 0.045)));
+    const hMerge = Math.min(20, Math.max(10, Math.floor(W * 0.03)));
+    const tightenColTh = Math.min(colThresh, 0.08);
 
-    let [bx0, bx1] = colRuns.reduce((best, cur) => {
-      const bw = cur[1] - cur[0];
-      const sq = Math.min(bw / Math.max(bh, 1), bh / Math.max(bw, 1));
-      const score = bw * bh * Math.pow(sq, 1.5);
-      const bbw = best[1] - best[0];
-      const bsq = Math.min(bbw / Math.max(bh, 1), bh / Math.max(bbw, 1));
-      return score > bbw * bh * Math.pow(bsq, 1.5) ? cur : best;
-    });
+    for (const [by0I, by1I] of bands) {
+      const bhI = by1I - by0I;
+      if (bhI < minH) continue;
+      const colMask = new Uint8Array(W);
+      for (let x = 0; x < W; x++) {
+        let cnt = 0;
+        for (let y = by0I; y < by1I; y++) cnt += mask[y * W + x];
+        colMask[x] = cnt / bhI > colThresh ? 1 : 0;
+      }
+      const colRuns = findRuns(colMask, minColLen, colMerge);
+      for (const [bx0I, bx1I] of colRuns) {
+        const bwI = bx1I - bx0I;
+        const fullRowMask = new Uint8Array(H);
+        for (let y = 0; y < H; y++) {
+          let cnt = 0;
+          const off = y * W;
+          for (let x = bx0I; x < bx1I; x++) cnt += mask[off + x];
+          fullRowMask[y] = cnt / bwI > 0.05 ? 1 : 0;
+        }
+        const ryAll = findRuns(fullRowMask, 10, vMerge);
+        let ey0 = by0I, ey1 = by1I;
+        const overlapping = ryAll.filter((r) => r[1] > by0I && r[0] < by1I);
+        if (overlapping.length > 0) {
+          ey0 = overlapping[0][0];
+          ey1 = overlapping[overlapping.length - 1][1];
+        }
+        const eh = ey1 - ey0;
+        if (eh < 40) continue;
+        const txMask = new Uint8Array(bwI);
+        for (let x = bx0I; x < bx1I; x++) {
+          let cnt = 0;
+          for (let y = ey0; y < ey1; y++) cnt += mask[y * W + x];
+          txMask[x - bx0I] = cnt / eh > tightenColTh ? 1 : 0;
+        }
+        const rx = findRuns(txMask, 10, hMerge);
+        const ex0 = rx.length > 0 ? bx0I + rx[0][0] : bx0I;
+        const ex1 = rx.length > 0 ? bx0I + rx[rx.length - 1][1] : bx1I;
+        const ew = ex1 - ex0;
+        if (ew < 40) continue;
+        const aspect = ew / eh;
+        if (aspect < 0.65 || aspect > 1.5) continue;
+        const sq = Math.min(aspect, 1 / aspect);
+        const score = ew * eh * sq * sq;
+        if (score > bestScore) {
+          bestScore = score;
+          bestCand = [ex0, ey0, ex1, ey1];
+        }
+      }
+    }
 
-    // Bounded gap expansion stays off the date header above the board
-    const bwInit = bx1 - bx0;
-    const fullRowMask = new Uint8Array(H);
-    for (let y = 0; y < H; y++) {
-      let cnt = 0;
-      const off = y * W;
-      for (let x = bx0; x < bx1; x++) cnt += mask[off + x];
-      fullRowMask[y] = cnt / bwInit > 0.08 ? 1 : 0;
-    }
-    const ryAll = findRuns(fullRowMask, 10, Math.min(28, Math.max(12, Math.floor(H * 0.045))));
-    const overlapping = ryAll.filter((r) => r[1] > by0 && r[0] < by1);
-    if (overlapping.length > 0) {
-      by0 = overlapping[0][0];
-      by1 = overlapping[overlapping.length - 1][1];
-    }
-
-    const bh2 = by1 - by0;
-    const txMask = new Uint8Array(bx1 - bx0);
-    for (let x = bx0; x < bx1; x++) {
-      let cnt = 0;
-      for (let y = by0; y < by1; y++) cnt += mask[y * W + x];
-      txMask[x - bx0] = cnt / bh2 > 0.12 ? 1 : 0;
-    }
-    const rx = findRuns(txMask, 10, Math.min(20, Math.max(10, Math.floor(W * 0.03))));
-    if (rx.length > 0) {
-      bx1 = bx0 + rx[rx.length - 1][1];
-      bx0 = bx0 + rx[0][0];
-    }
+    if (!bestCand) return null;
+    const [bx0, by0, bx1, by1] = bestCand;
 
     let rackBbox = null;
-    const below = bands.filter((b) => b[0] >= by1 - 4);
+    const rackBands = findRuns(rackRowMask, minBand, mergeBand);
+    const below = rackBands.filter((b) => b[0] >= by1 - 4);
     if (below.length > 0) {
       const [ry0, ry1] = below.reduce((best, b) => {
         const s = (h) => {
@@ -249,7 +267,8 @@
   }
 
   function detectBoardAndRack(rgb, bg, diff, W, H) {
-    // Prefer darker-than-background pixels so pale translucent watermarks (strawberries) vanish
+    // Prefer darker-than-background pixels so pale translucent watermarks vanish;
+    // retry with lower density when few/no multipliers exist on the board.
     const darkMask = new Uint8Array(W * H);
     for (let y = 0; y < H; y++) {
       const bgLum = 0.299 * bg[y * 3] + 0.587 * bg[y * 3 + 1] + 0.114 * bg[y * 3 + 2];
@@ -260,18 +279,18 @@
         darkMask[off + x] = bgLum - lum > 15.0 ? 1 : 0;
       }
     }
-    const res = detectWithMask(darkMask, W, H);
-    if (res) {
-      const [bx0, by0, bx1, by1] = res.boardBbox;
-      const bw = bx1 - bx0, bh = by1 - by0;
-      if (bw > 40 && bh > 40 && bw / bh >= 0.65 && bw / bh <= 1.5) return res;
+    for (const [rTh, cTh] of [[0.10, 0.12], [0.05, 0.08]]) {
+      const res = detectWithMask(darkMask, W, H, rTh, cTh);
+      if (res) return res;
     }
 
     // Dark-mode / inverted theme fallback
     const absMask = new Uint8Array(W * H);
     for (let i = 0; i < W * H; i++) absMask[i] = diff[i] > 15.0 ? 1 : 0;
-    const fb = detectWithMask(absMask, W, H);
-    if (fb) return fb;
+    for (const [rTh, cTh] of [[0.10, 0.12], [0.05, 0.08]]) {
+      const fb = detectWithMask(absMask, W, H, rTh, cTh);
+      if (fb) return fb;
+    }
     throw new Error("Could not locate any game board region in screenshot.");
   }
 

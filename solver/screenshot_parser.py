@@ -170,45 +170,62 @@ def _compute_bg_diff(arr: np.ndarray) -> np.ndarray:
     return diff
 
 
-def _detect_board_with_mask(mask: np.ndarray, H: int, W: int) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int] | None] | None:
+def _detect_board_with_mask(
+    mask: np.ndarray,
+    H: int,
+    W: int,
+    row_thresh: float = 0.10,
+    col_thresh: float = 0.12,
+) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int] | None] | None:
     row_frac = mask.mean(axis=1)
-    bands = _find_runs(row_frac > 0.10, min_len=max(16, int(H * 0.04)), merge_gap=max(6, int(H * 0.015)))
+    bands = _find_runs(row_frac > row_thresh, min_len=max(16, int(H * 0.04)), merge_gap=max(6, int(H * 0.015)))
     if not bands:
         return None
 
-    by0, by1 = max(bands, key=lambda b: b[1] - b[0])
+    # Score candidate (band, col_run) pairs by area * squareness so wide thin buttons
+    # (like "Submit", ~4.7:1) never beat the square game board.
+    best_cand = None
+    best_score = -1.0
+    for by0_i, by1_i in bands:
+        bh_i = by1_i - by0_i
+        if bh_i < max(40, int(H * 0.15)):
+            continue
+        col_frac = mask[by0_i:by1_i, :].mean(axis=0)
+        col_runs = _find_runs(col_frac > col_thresh, min_len=max(60, int(W * 0.12)), merge_gap=max(10, int(W * 0.02)))
+        for bx0_i, bx1_i in col_runs:
+            bw_i = bx1_i - bx0_i
+            # Expand vertically inside [bx0_i, bx1_i] before scoring squareness
+            full_col = mask[:, bx0_i:bx1_i].mean(axis=1)
+            ry_all = _find_runs(full_col > 0.05, min_len=10, merge_gap=min(28, max(12, int(H * 0.045))))
+            ey0, ey1 = by0_i, by1_i
+            if ry_all:
+                overlapping = [r for r in ry_all if r[1] > by0_i and r[0] < by1_i]
+                if overlapping:
+                    ey0, ey1 = overlapping[0][0], overlapping[-1][1]
+            # Tighten horizontally inside [ey0, ey1]
+            sub = mask[ey0:ey1, bx0_i:bx1_i]
+            rx = _find_runs(sub.mean(axis=0) > min(col_thresh, 0.08), min_len=10, merge_gap=min(20, max(10, int(W * 0.03))))
+            ex0, ex1 = (bx0_i + rx[0][0], bx0_i + rx[-1][1]) if rx else (bx0_i, bx1_i)
+            ew, eh = ex1 - ex0, ey1 - ey0
+            if ew < 40 or eh < 40:
+                continue
+            aspect = ew / eh
+            if aspect < 0.65 or aspect > 1.50:
+                continue
+            sq = min(aspect, 1.0 / aspect)
+            score = (ew * eh) * (sq ** 2.0)
+            if score > best_score:
+                best_score = score
+                best_cand = (ex0, ey0, ex1, ey1)
 
-    col_frac = mask[by0:by1, :].mean(axis=0)
-    col_runs = _find_runs(col_frac > 0.12, min_len=max(60, int(W * 0.12)), merge_gap=max(10, int(W * 0.02)))
-    if not col_runs:
+    if best_cand is None:
         return None
+    bx0, by0, bx1, by1 = best_cand
 
-    def _board_score(crun: tuple[int, int]) -> float:
-        w = crun[1] - crun[0]
-        h = by1 - by0
-        sq = min(w / max(h, 1), h / max(w, 1))
-        return (w * h) * (sq ** 1.5)
-
-    bx0, bx1 = max(col_runs, key=_board_score)
-
-    # Expand vertically inside [bx0, bx1] with a bounded gap so blank-cell rows stay included
-    # while skipping the date header well above the board.
-    full_col = mask[:, bx0:bx1].mean(axis=1)
-    ry_all = _find_runs(full_col > 0.08, min_len=10, merge_gap=min(28, max(12, int(H * 0.045))))
-    if ry_all:
-        overlapping = [r for r in ry_all if r[1] > by0 and r[0] < by1]
-        if overlapping:
-            by0, by1 = overlapping[0][0], overlapping[-1][1]
-
-    # Tighten horizontally inside [by0, by1]
-    sub = mask[by0:by1, bx0:bx1]
-    rx = _find_runs(sub.mean(axis=0) > 0.12, min_len=10, merge_gap=min(20, max(10, int(W * 0.03))))
-    if rx:
-        bx0, bx1 = bx0 + rx[0][0], bx0 + rx[-1][1]
-
-    # Locate rack strip strictly below the board
+    # Locate rack strip strictly below the board (always check at standard density so pale noise stays out)
     rack_bbox = None
-    below_bands = [b for b in bands if b[0] >= by1 - 4]
+    rack_bands = _find_runs(row_frac > 0.10, min_len=max(16, int(H * 0.04)), merge_gap=max(6, int(H * 0.015)))
+    below_bands = [b for b in rack_bands if b[0] >= by1 - 4]
     if below_bands:
         ry0, ry1 = max(below_bands, key=lambda b: (b[1] - b[0]) * float(row_frac[b[0]:b[1]].mean()))
         rcols = _find_runs(mask[ry0:ry1, :].mean(axis=0) > 0.15, min_len=max(20, int(W * 0.05)), merge_gap=max(8, int(W * 0.02)))
@@ -222,7 +239,8 @@ def _detect_board_and_rack(arr: np.ndarray) -> tuple[tuple[int, int, int, int], 
     """Locate board bbox (x0, y0, x1, y1) and rack strip bbox (x0, y0, x1, y1).
 
     Prefers pixels darker than the vertical background gradient so pale translucent
-    watermarks (e.g., strawberries) are completely ignored; falls back to unsigned
+    watermarks (e.g., strawberries, molasses jars) are completely ignored; tries a lower
+    density threshold when few/no multipliers are present, then falls back to unsigned
     color distance for dark-mode themes.
     """
     H, W, _ = arr.shape
@@ -231,17 +249,16 @@ def _detect_board_and_rack(arr: np.ndarray) -> tuple[tuple[int, int, int, int], 
     lum = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
 
     dark_mask = (bg_lum[:, None] - lum) > 15.0
-    res = _detect_board_with_mask(dark_mask, H, W)
-    if res is not None:
-        (bx0, by0, bx1, by1), rack_bbox = res
-        bw, bh = bx1 - bx0, by1 - by0
-        if bw > 40 and bh > 40 and 0.65 <= (bw / bh) <= 1.5:
-            return (bx0, by0, bx1, by1), rack_bbox
+    for r_th, c_th in ((0.10, 0.12), (0.05, 0.08)):
+        res = _detect_board_with_mask(dark_mask, H, W, row_thresh=r_th, col_thresh=c_th)
+        if res is not None:
+            return res
 
     # Dark-mode / inverted theme fallback
-    fallback = _detect_board_with_mask(diff > 15.0, H, W)
-    if fallback is not None:
-        return fallback
+    for r_th, c_th in ((0.10, 0.12), (0.05, 0.08)):
+        fallback = _detect_board_with_mask(diff > 15.0, H, W, row_thresh=r_th, col_thresh=c_th)
+        if fallback is not None:
+            return fallback
     raise ValueError("Could not locate any game board region in screenshot.")
 
 

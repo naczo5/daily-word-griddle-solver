@@ -430,7 +430,7 @@ def _segment_rack_tiles(arr: np.ndarray, rack_bbox: tuple[int, int, int, int]) -
     rack_arr = strip[ty0:ty1, cx0:cx1]
     rlum = 0.299 * rack_arr[:, :, 0] + 0.587 * rack_arr[:, :, 1] + 0.114 * rack_arr[:, :, 2]
     rsat = rack_arr.max(axis=2) - rack_arr.min(axis=2)
-    lband_y0, lband_y1 = int(tile_h * 0.22), int(tile_h * 0.88)
+    lband_y0, lband_y1 = int(tile_h * 0.20), int(tile_h * 0.94)
     letter_band = (rlum[lband_y0:lband_y1, :] > 205) & (rsat[lband_y0:lband_y1, :] < 75)
     letter_runs = _find_runs(letter_band.any(axis=0), min_len=3, merge_gap=3)
 
@@ -443,14 +443,15 @@ def _segment_rack_tiles(arr: np.ndarray, rack_bbox: tuple[int, int, int, int]) -
         # Regular spacing: every gap within ±25% of the median pitch and pitch looks tile-sized
         if med_gap >= 16.0 and np.all((gaps >= 0.75 * med_gap) & (gaps <= 1.25 * med_gap)):
             half = 0.5 * med_gap
-            # Tighten vertical bounds tightly around the letter baseline (avoids outer rack border!)
+            # Frame vertically so the full letter (including bottom serifs/bars like E, L, Z) fits cleanly
             lrow_runs = _find_runs(letter_band.any(axis=1), min_len=4, merge_gap=3)
             if lrow_runs:
                 lr0, lr1 = lband_y0 + lrow_runs[0][0], lband_y0 + lrow_runs[-1][1]
+                lh = max(1, lr1 - lr0)
                 lmid = 0.5 * (lr0 + lr1)
-                # Center letter sits slightly below tile center (~55% down from top), tile height ≈ pitch
-                v_ty0 = max(ty0, int(round(lmid - 0.56 * med_gap)))
-                v_ty1 = min(ty1, int(round(lmid + 0.44 * med_gap)))
+                # Ensure generous top margin for point-value digit and bottom margin past letter bar
+                v_ty0 = max(ty0, int(round(min(lmid - 0.56 * med_gap, lr0 - 0.45 * lh))))
+                v_ty1 = min(ty1, int(round(max(lmid + 0.52 * med_gap, lr1 + 0.28 * lh))))
                 if v_ty1 - v_ty0 >= 0.65 * med_gap:
                     ty0, ty1 = v_ty0, v_ty1
             tiles: list[tuple[int, int, int, int]] = []
@@ -478,7 +479,7 @@ def _extract_letter_mask(arr: np.ndarray, tile_bbox: tuple[int, int, int, int]) 
     x0, y0, x1, y1 = tile_bbox
     tile = arr[y0:y1, x0:x1]
     th, tw, _ = tile.shape
-    lpatch = tile[int(th * 0.22):int(th * 0.88), int(tw * 0.10):int(tw * 0.88)]
+    lpatch = tile[int(th * 0.20):int(th * 0.96), int(tw * 0.10):int(tw * 0.88)]
     if lpatch.size == 0:
         return np.zeros((1, 1), dtype=bool)
     lp_lum = 0.299 * lpatch[:, :, 0] + 0.587 * lpatch[:, :, 1] + 0.114 * lpatch[:, :, 2]

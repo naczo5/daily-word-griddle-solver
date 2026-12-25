@@ -473,8 +473,8 @@
     const ty1 = yRuns[yRuns.length - 1][1];
     const tileH = ty1 - ty0;
 
-    const lbandY0 = Math.floor(tileH * 0.22);
-    const lbandY1 = Math.floor(tileH * 0.88);
+    const lbandY0 = Math.floor(tileH * 0.20);
+    const lbandY1 = Math.floor(tileH * 0.94);
     const lCol = new Uint8Array(rackW);
     const lRow = new Uint8Array(Math.max(1, lbandY1 - lbandY0));
     for (let x = 0; x < rackW; x++) {
@@ -507,9 +507,10 @@
         if (lRowRuns.length > 0) {
           const lr0 = lbandY0 + lRowRuns[0][0];
           const lr1 = lbandY0 + lRowRuns[lRowRuns.length - 1][1];
+          const lh = Math.max(1, lr1 - lr0);
           const lMid = 0.5 * (lr0 + lr1);
-          const cand0 = Math.max(ty0, Math.round(lMid - 0.56 * medGap));
-          const cand1 = Math.min(ty1, Math.round(lMid + 0.44 * medGap));
+          const cand0 = Math.max(ty0, Math.round(Math.min(lMid - 0.56 * medGap, lr0 - 0.45 * lh)));
+          const cand1 = Math.min(ty1, Math.round(Math.max(lMid + 0.52 * medGap, lr1 + 0.28 * lh)));
           if (cand1 - cand0 >= 0.65 * medGap) {
             vTy0 = cand0;
             vTy1 = cand1;
@@ -545,8 +546,8 @@
     const th = y1 - y0;
     const lx0 = x0 + Math.floor(tw * 0.1);
     const lx1 = x0 + Math.floor(tw * 0.88);
-    const ly0 = y0 + Math.floor(th * 0.22);
-    const ly1 = y0 + Math.floor(th * 0.88);
+    const ly0 = y0 + Math.floor(th * 0.20);
+    const ly1 = y0 + Math.floor(th * 0.96);
     const pw = Math.max(1, lx1 - lx0);
     const ph = Math.max(1, ly1 - ly0);
     const mask = new Uint8Array(pw * ph);
